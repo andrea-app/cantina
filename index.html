@@ -297,7 +297,14 @@ const ICONS={Rosso:'🍷',Bianco:'🥂',Rosé:'🌸',Bollicine:'🍾',Passito:'�
 const COLORS={Rosso:'#6b1a2a',Bianco:'#b8922a',Rosé:'#c45a7e',Bollicine:'#2a5a8b',Passito:'#4a7a2a',Altro:'#5a4a3a'};
 
 // ─── POSIZIONI IN CANTINA ───────────────────────────────────
-const POSITIONS=['S1','S2','S3','C1','C2',...Array.from({length:32},(_,i)=>'B'+String(i+1).padStart(2,'0'))];
+const pad2=n=>String(n).padStart(2,'0');
+const POSITIONS=[
+  ...Array.from({length:18},(_,i)=>'S'+pad2(i+1)),
+  ...Array.from({length:12},(_,i)=>'C'+pad2(i+1)),
+  ...Array.from({length:32},(_,i)=>'B'+pad2(i+1))
+];
+// vecchi codici a una cifra (S1, C2) -> nuovo formato (S01, C02)
+const normPos=p=>{ const m=String(p||'').trim().toUpperCase().match(/^([SCB])0*(\d{1,2})$/); return m?m[1]+pad2(+m[2]):''; };
 // posizione occupata = vino con almeno 1 bottiglia; si libera quando finisce
 function occupiedPositions(excludeId){
   const m={};
@@ -306,7 +313,7 @@ function occupiedPositions(excludeId){
 }
 function positionSelect(current,excludeId){
   const occ=occupiedPositions(excludeId);
-  const groups=[['Scaffali S',p=>p[0]==='S'],['Cassetti C',p=>p[0]==='C'],['Box B',p=>p[0]==='B']];
+  const groups=[['S · da S01 a S18',p=>p[0]==='S'],['C · da C01 a C12',p=>p[0]==='C'],['B · da B01 a B32',p=>p[0]==='B']];
   const opt=p=>{
     const busy=occ[p];
     return `<option value="${p}"${p===current?' selected':''}${busy?' disabled':''}>${p}${busy?' — occupata ('+busy.slice(0,22).replace(/</g,'&lt;')+')':''}</option>`;
@@ -369,7 +376,7 @@ function filteredWines(){
   return sortList(wines.filter(w=>{
     if((+w.bottles||0)<=0) return false;
     const q=search.toLowerCase();
-    return (!q||(w.name||'').toLowerCase().includes(q)||(w.producer||'').toLowerCase().includes(q)||(w.vintage||'').includes(q)||(w.position||'').toLowerCase()===q)
+    return (!q||(w.name||'').toLowerCase().includes(q)||(w.producer||'').toLowerCase().includes(q)||(w.vintage||'').includes(q)||(normPos(q)&&(w.position||'')===normPos(q)))
         && (!filterType||w.type===filterType);
   }), w=>w.name, w=>w.createdAt);
 }
@@ -394,7 +401,7 @@ function init(){
   buildShell();
   onValue(winesRef, snap=>{
     const d=snap.val();
-    wines=d?Object.entries(d).map(([id,w])=>({...w,id})):[];
+    wines=d?Object.entries(d).map(([id,w])=>({...w,id,position:normPos(w.position)})):[];
     wines.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
     setSyncDot('online'); renderContent();
   }, ()=>{ setSyncDot('error'); showToast('Errore connessione'); });
