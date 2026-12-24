@@ -63,13 +63,13 @@ body{font-family:'Crimson Pro',Georgia,serif;background:var(--ink);color:var(--i
 .tab.active{color:var(--gold-light);border-bottom-color:var(--gold-light)}
 
 /* TOOLBAR — fixed, never re-rendered */
-.toolbar{background:var(--paper2);padding:.6rem 1rem;display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--border);flex-shrink:0}
-.search-wrap{flex:1;position:relative}
+.toolbar{background:var(--paper2);padding:.6rem 1rem;display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-bottom:1px solid var(--border);flex-shrink:0}
+.search-wrap{flex:1 1 100%;position:relative}
 .search-wrap svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);opacity:.4;pointer-events:none}
 #search-input{width:100%;padding:7px 10px 7px 32px;border:1px solid var(--border);border-radius:20px;background:var(--paper);font-family:'Crimson Pro',serif;font-size:15px;color:var(--ink)}
 #search-input:focus{outline:none;border-color:var(--wine-light)}
-#type-filter{padding:7px 10px;border:1px solid var(--border);border-radius:20px;background:var(--paper);font-family:'Crimson Pro',serif;font-size:14px;color:var(--ink);cursor:pointer;max-width:110px}
-#type-filter:focus{outline:none}
+#type-filter,#sort-select{flex:1;min-width:0;padding:7px 10px;border:1px solid var(--border);border-radius:20px;background:var(--paper);font-family:'Crimson Pro',serif;font-size:14px;color:var(--ink);cursor:pointer}
+#type-filter:focus,#sort-select:focus{outline:none}
 .view-toggle{display:flex;gap:4px}
 .vbtn{width:32px;height:32px;border-radius:8px;border:1px solid var(--border);background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:14px;color:var(--muted);transition:all .15s}
 .vbtn.active{background:var(--wine);color:var(--paper);border-color:var(--wine)}
@@ -123,6 +123,7 @@ body{font-family:'Crimson Pro',Georgia,serif;background:var(--ink);color:var(--i
 .form-group{margin-bottom:1rem}
 .form-label{display:block;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:5px}
 .form-input,.form-select,.form-textarea{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--paper2);font-family:'Crimson Pro',serif;font-size:16px;color:var(--ink);appearance:none}
+.form-select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%237a6a5a' stroke-width='2'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;padding-right:32px}
 .form-input:focus,.form-select:focus,.form-textarea:focus{outline:none;border-color:var(--wine-light);background:var(--paper)}
 .form-textarea{resize:vertical;min-height:80px}
 .form-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -283,6 +284,25 @@ const TYPES=['Rosso','Bianco','Rosé','Bollicine','Passito','Altro'];
 const ICONS={Rosso:'🍷',Bianco:'🥂',Rosé:'🌸',Bollicine:'🍾',Passito:'🍯',Altro:'🍶'};
 const COLORS={Rosso:'#6b1a2a',Bianco:'#b8922a',Rosé:'#c45a7e',Bollicine:'#2a5a8b',Passito:'#4a7a2a',Altro:'#5a4a3a'};
 
+// ─── POSIZIONI IN CANTINA ───────────────────────────────────
+const POSITIONS=['S1','S2','S3','C1','C2',...Array.from({length:32},(_,i)=>'B'+String(i+1).padStart(2,'0'))];
+// posizione occupata = vino con almeno 1 bottiglia; si libera quando finisce
+function occupiedPositions(excludeId){
+  const m={};
+  wines.forEach(w=>{ if(w.position && (+w.bottles||0)>0 && w.id!==excludeId) m[w.position]=w.name; });
+  return m;
+}
+function positionSelect(current,excludeId){
+  const occ=occupiedPositions(excludeId);
+  const groups=[['Scaffali S',p=>p[0]==='S'],['Cassetti C',p=>p[0]==='C'],['Box B',p=>p[0]==='B']];
+  const opt=p=>{
+    const busy=occ[p];
+    return `<option value="${p}"${p===current?' selected':''}${busy?' disabled':''}>${p}${busy?' — occupata ('+busy.slice(0,22).replace(/</g,'&lt;')+')':''}</option>`;
+  };
+  return `<select id="f-position" class="form-select"><option value="">— nessuna —</option>`+
+    groups.map(([label,f])=>`<optgroup label="${label}">${POSITIONS.filter(f).map(opt).join('')}</optgroup>`).join('')+`</select>`;
+}
+
 // ─── STATE ───────────────────────────────────────────────────
 let wines=[], consumed=[];
 let view  = localStorage.getItem('cv')||'grid';
@@ -295,6 +315,27 @@ let starRating=0;  // decoupled from render cycle
 let syncStatus='syncing';
 let appStarted=false;
 let editConsumedId=null;
+let sortKey=localStorage.getItem('csort')||'date';
+const SORTS=[['date','📅 Più recenti'],['name','🔤 Nome'],['rating','⭐ Rating'],['position','📍 Posizione']];
+function sortOptionsFor(tab){ return SORTS.filter(([k])=>!(tab==='bevuti'&&k==='position')); }  // nei Bevuti la posizione non esiste
+function refreshSortSelect(){
+  const sel=document.getElementById('sort-select'); if(!sel) return;
+  const opts=sortOptionsFor(activeTab);
+  if(!opts.some(([k])=>k===sortKey)) sortKey='date';
+  sel.innerHTML=opts.map(([k,l])=>`<option value="${k}"${k===sortKey?' selected':''}>${l}</option>`).join('');
+}
+const collator=new Intl.Collator('it',{sensitivity:'base',numeric:true});
+function posRank(p){ const i=POSITIONS.indexOf(p); return i<0?9999:i; }   // ordine: S, C, B; senza posizione in fondo
+function sortList(list,nameOf,dateOf){
+  const byName=(a,b)=>collator.compare(nameOf(a)||'',nameOf(b)||'');
+  const cmp={
+    date:(a,b)=>(dateOf(b)||0)-(dateOf(a)||0),
+    name:byName,
+    rating:(a,b)=>((+b.rating||0)-(+a.rating||0))||byName(a,b),
+    position:(a,b)=>(posRank(a.position)-posRank(b.position))||byName(a,b),
+  }[sortKey]||byName;
+  return list.sort(cmp);
+}
 
 // ─── HELPERS ─────────────────────────────────────────────────
 const fmtEur = n=>'€'+(n||0).toLocaleString('it-IT',{minimumFractionDigits:0,maximumFractionDigits:0});
@@ -313,19 +354,19 @@ function avgRating(){ const r=activeWines().filter(w=>w.rating>0); return r.leng
 function totalValue(){ return activeWines().reduce((s,w)=>s+(+w.price||0)*(+w.bottles||0),0); }
 
 function filteredWines(){
-  return wines.filter(w=>{
+  return sortList(wines.filter(w=>{
     if((+w.bottles||0)<=0) return false;
     const q=search.toLowerCase();
-    return (!q||(w.name||'').toLowerCase().includes(q)||(w.producer||'').toLowerCase().includes(q)||(w.vintage||'').includes(q))
+    return (!q||(w.name||'').toLowerCase().includes(q)||(w.producer||'').toLowerCase().includes(q)||(w.vintage||'').includes(q)||(w.position||'').toLowerCase()===q)
         && (!filterType||w.type===filterType);
-  });
+  }), w=>w.name, w=>w.createdAt);
 }
 function filteredConsumed(){
-  return consumed.filter(w=>{
+  return sortList(consumed.filter(w=>{
     const q=search.toLowerCase();
     return (!q||(w.wineName||'').toLowerCase().includes(q)||(w.producer||'').toLowerCase().includes(q))
         && (!filterType||w.type===filterType);
-  });
+  }), w=>w.wineName, w=>w.date);
 }
 
 // ─── FIREBASE OPS ────────────────────────────────────────────
@@ -388,6 +429,7 @@ function buildShell(){
         <option value="">Tutti</option>
         ${TYPES.map(t=>`<option value="${t}">${ICONS[t]} ${t}</option>`).join('')}
       </select>
+      <select id="sort-select"></select>
       <div class="view-toggle" id="view-toggle">
         <button class="vbtn active" data-v="grid">⊞</button>
         <button class="vbtn" data-v="list">☰</button>
@@ -400,6 +442,8 @@ function buildShell(){
   // persistent event listeners on stable elements
   document.getElementById('search-input').addEventListener('input', e=>{ search=e.target.value; renderContent(); });
   document.getElementById('type-filter').addEventListener('change', e=>{ filterType=e.target.value; renderContent(); });
+  refreshSortSelect();
+  document.getElementById('sort-select').addEventListener('change', e=>{ sortKey=e.target.value; localStorage.setItem('csort',sortKey); renderContent(); });
   document.getElementById('view-toggle').addEventListener('click', e=>{
     const btn=e.target.closest('[data-v]'); if(!btn) return;
     view=btn.dataset.v; localStorage.setItem('cv',view);
@@ -453,7 +497,7 @@ function emptyHtml(ic,t,p){ return `<div class="empty"><div class="empty-icon">$
 function gridHtml(list){
   return '<div class="grid">'+list.map(w=>`
     <div class="wine-card" data-wid="${w.id}" style="--type-color:${COLORS[w.type]||COLORS.Altro}">
-      <div class="card-badge">${ICONS[w.type]||'🍶'} ${w.type}</div>
+      <div class="card-badge">${ICONS[w.type]||'🍶'} ${w.type}${w.position?' · 📍'+w.position:''}</div>
       <div class="card-name">${w.name}</div>
       <div class="card-sub">${w.producer||'—'}${w.vintage?' · '+w.vintage:''}</div>
       <div class="card-footer"><span>${starsHtml(w.rating,11)}</span><span>🍾 ${w.bottles}</span></div>
@@ -464,7 +508,7 @@ function listHtml(list){
   return '<div class="wine-list">'+list.map(w=>`
     <div class="list-item" data-wid="${w.id}" style="--type-color:${COLORS[w.type]||COLORS.Altro}">
       <div class="list-icon">${ICONS[w.type]||'🍶'}</div>
-      <div class="list-main"><div class="list-name">${w.name}</div><div class="list-sub">${w.producer||'—'}${w.vintage?' · '+w.vintage:''}</div></div>
+      <div class="list-main"><div class="list-name">${w.name}</div><div class="list-sub">${w.producer||'—'}${w.vintage?' · '+w.vintage:''}${w.position?' · 📍'+w.position:''}</div></div>
       <div class="list-right"><div style="font-size:12px;color:var(--gold)">${starsHtml(w.rating,12)}</div><div style="font-size:12px;color:var(--muted)">🍾 ${w.bottles}</div></div>
     </div>`).join('')+'</div>';
 }
@@ -492,6 +536,7 @@ function switchTab(t){
   document.getElementById('type-filter').value='';
   document.getElementById('tab-cantina').classList.toggle('active',t==='cantina');
   document.getElementById('tab-bevuti').classList.toggle('active',t==='bevuti');
+  refreshSortSelect();
   renderContent();
 }
 
@@ -560,6 +605,7 @@ function formSheet(){
           ${TYPES.map(t=>`<button class="type-pill${(formData.type||'Rosso')===t?' sel':''}" data-type="${t}">${ICONS[t]} ${t}</button>`).join('')}
         </div>
       </div>
+      <div class="form-group"><label class="form-label">📍 Posizione</label>${positionSelect(formData.position||'',editId)}</div>
       <div class="form-row">
         <div class="form-group"><label class="form-label">N° bottiglie</label><input id="f-bottles" class="form-input" type="number" min="1" value="${formData.bottles||1}" inputmode="numeric"></div>
         <div class="form-group"><label class="form-label">Prezzo / bott. (€)</label><input id="f-price" class="form-input" type="number" step="0.01" min="0" placeholder="0.00" value="${formData.price||''}" inputmode="decimal"></div>
@@ -599,7 +645,12 @@ async function submitForm(){
     rating:starRating,
     pairing:document.getElementById('f-pairing').value,
     notes:document.getElementById('f-notes').value,
+    position:document.getElementById('f-position').value,
   };
+  if(w.position){
+    const busy=occupiedPositions(editId)[w.position];
+    if(busy){ showToast('Posizione '+w.position+' già occupata da '+busy); return; }
+  }
   const wasEdit=editId; closeOverlay();
   try{
     if(wasEdit){ await fbSet('wines/'+wasEdit,{...w,createdAt:formData.createdAt||Date.now()}); showToast('Modifiche salvate ✓'); }
@@ -648,7 +699,7 @@ document.addEventListener('click', async e=>{
       closeOverlay();
       try{
         await push(consumedRef,{...entry,date:Date.now()});
-        await fbSet('wines/'+w.id,{...w,bottles:newBottles,createdAt:w.createdAt||Date.now()});
+        await fbSet('wines/'+w.id,{...w,bottles:newBottles,position:newBottles===0?'':(w.position||''),createdAt:w.createdAt||Date.now()});
         showToast(newBottles===0?'Ultima bottiglia bevuta 🥂':`${qty} bottiglia/e segnata/e ✓`);
       }catch(err){ showToast('Errore'); }
       return;
@@ -694,6 +745,7 @@ function detailSheet(id){
       <div class="detail-grid">
         <div class="chip"><div class="chip-label">Tipologia</div><div class="chip-val">${ICONS[w.type]} ${w.type}</div></div>
         <div class="chip"><div class="chip-label">Bottiglie</div><div class="chip-val">🍾 ${w.bottles}</div></div>
+        ${w.position?`<div class="chip"><div class="chip-label">📍 Posizione</div><div class="chip-val">${w.position}</div></div>`:''}
         <div class="chip"><div class="chip-label">Prezzo / bott.</div><div class="chip-val">${w.price?'€'+parseFloat(w.price).toFixed(2):'—'}</div></div>
         <div class="chip"><div class="chip-label">Valore totale</div><div class="chip-val">${w.price&&w.bottles?fmtEur(+w.price*+w.bottles):'—'}</div></div>
         ${w.grapes?`<div class="chip" style="grid-column:1/-1"><div class="chip-label">🍇 Vitigni</div><div class="chip-val" style="font-size:15px">${w.grapes}</div></div>`:''}
