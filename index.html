@@ -294,6 +294,7 @@ let formData={}, drinkData={};
 let starRating=0;  // decoupled from render cycle
 let syncStatus='syncing';
 let appStarted=false;
+let editConsumedId=null;
 
 // ─── HELPERS ─────────────────────────────────────────────────
 const fmtEur = n=>'€'+(n||0).toLocaleString('it-IT',{minimumFractionDigits:0,maximumFractionDigits:0});
@@ -337,6 +338,7 @@ async function fbDel(path){ setSyncDot('syncing'); await remove(ref(db,path)); }
 // ─── INIT + LISTENERS ────────────────────────────────────────
 function init(){
   if(appStarted) return; appStarted=true;
+  buildShell();
   onValue(winesRef, snap=>{
     const d=snap.val();
     wines=d?Object.entries(d).map(([id,w])=>({...w,id})):[];
@@ -351,7 +353,6 @@ function init(){
     renderContent();
   });
 
-  buildShell();
 }
 
 // auth handled by onAuthStateChanged
@@ -498,7 +499,12 @@ function openAdd(){ formData={rating:0,type:'Rosso',bottles:1}; starRating=0; ed
 function openEdit(id){ const w=wines.find(x=>x.id===id); formData={...w}; starRating=w.rating||0; editId=id; showOverlay(formSheet()); attachFormEvents(); }
 function openDetail(id){ detailId=id; showOverlay(detailSheet(id)); }
 function openDrink(id){ drinkId=id; showOverlay(drinkSheet(id)); }
-function openConsumedDetail(id){ showOverlay(consumedDetailSheet(id)); }
+function openConsumedDetail(id){ detailId=id; showOverlay(consumedDetailSheet(id)); }
+function openConsumedEdit(id){
+  const c=consumed.find(x=>x.id===id); if(!c) return;
+  formData={...c}; starRating=c.rating||0; editConsumedId=id;
+  showOverlay(consumedEditSheet(c)); attachFormEvents();
+}
 function openMenu(){ showOverlay(menuSheet(),true); }
 function closeOverlay(){ document.getElementById('overlay-root').innerHTML=''; }
 
@@ -514,13 +520,22 @@ function starsWidget(){
 function starButtons(active){
   return Array.from({length:5},(_,i)=>`<span class="s-star${i<active?' lit':''}" data-star="${i+1}">★</span>`).join('');
 }
+function paintStars(n){
+  document.querySelectorAll('#star-container .s-star').forEach((s,i)=>s.classList.toggle('lit',i<n));
+}
+// Il DOM delle stelle non viene mai ricreato: si cambia solo la classe "lit".
+// (Prima mouseover riscriveva l'innerHTML e il click andava perso, soprattutto su iPhone.)
 function attachStarEvents(){
-  // Use requestAnimationFrame to ensure DOM is ready after showOverlay injection
   requestAnimationFrame(()=>{
     const c=document.getElementById('star-container'); if(!c) return;
-    c.addEventListener('mouseover', e=>{ const s=e.target.closest('[data-star]'); if(s){ c.innerHTML=starButtons(+s.dataset.star); } });
-    c.addEventListener('mouseout', ()=>{ c.innerHTML=starButtons(starRating); });
-    c.addEventListener('click', e=>{ const s=e.target.closest('[data-star]'); if(s){ starRating=+s.dataset.star; c.innerHTML=starButtons(starRating); } });
+    c.addEventListener('mouseover', e=>{ const s=e.target.closest('[data-star]'); if(s) paintStars(+s.dataset.star); });
+    c.addEventListener('mouseleave', ()=>paintStars(starRating));
+    c.addEventListener('click', e=>{
+      const s=e.target.closest('[data-star]'); if(!s) return;
+      const n=+s.dataset.star;
+      starRating=(starRating===n)?0:n;   // secondo tocco sulla stessa stella = azzera
+      paintStars(starRating);
+    });
   });
 }
 
@@ -628,7 +643,7 @@ document.addEventListener('click', async e=>{
       const qty=+document.getElementById('d-qty').value||1;
       const dateLabel=document.getElementById('d-date').value;
       const notes=document.getElementById('d-notes').value;
-      const entry={wineId:drinkId,wineName:w.name,producer:w.producer||'',vintage:w.vintage||'',type:w.type||'Rosso',rating:w.rating||0,price:w.price||'',qty,dateLabel,notes};
+      const entry={wineId:drinkId,wineName:w.name,producer:w.producer||'',vintage:w.vintage||'',grapes:w.grapes||'',abv:w.abv||'',pairing:w.pairing||'',type:w.type||'Rosso',rating:w.rating||0,price:w.price||'',qty,dateLabel,notes};
       const newBottles=Math.max(0,(+w.bottles||0)-qty);
       closeOverlay();
       try{
@@ -647,6 +662,8 @@ document.addEventListener('click', async e=>{
       try{ await fbDel('wines/'+wid); showToast('Vino eliminato'); }catch(err){ showToast('Errore'); }
       return;
     }
+    if(action==='consumed-edit'){ openConsumedEdit(el.dataset.id); return; }
+    if(action==='consumed-save'){ submitConsumedEdit(); return; }
     if(action==='consumed-delete'){
       if(!confirm('Rimuovere questa voce?')) return;
       const cid=el.dataset.id; closeOverlay();
@@ -660,7 +677,7 @@ document.addEventListener('click', async e=>{
   }
   // backdrop click — only close if clicking directly on the overlay background
   if(e.target.id==='overlay-bg'){ closeOverlay(); }
-});;
+});
 
 // ─── DETAIL SHEETS ───────────────────────────────────────────
 function detailSheet(id){
@@ -711,14 +728,76 @@ function consumedDetailSheet(id){
         <div class="chip"><div class="chip-label">Data</div><div class="chip-val" style="font-size:14px">${w.dateLabel||fmtDate(w.date)}</div></div>
         <div class="chip"><div class="chip-label">Tipologia</div><div class="chip-val">${ICONS[w.type]||''} ${w.type}</div></div>
         <div class="chip"><div class="chip-label">Prezzo / bott.</div><div class="chip-val">${w.price?'€'+parseFloat(w.price).toFixed(2):'—'}</div></div>
+        ${w.grapes?`<div class="chip" style="grid-column:1/-1"><div class="chip-label">🍇 Vitigni</div><div class="chip-val" style="font-size:15px">${w.grapes}</div></div>`:''}
+        ${w.abv?`<div class="chip"><div class="chip-label">🌡 Gradazione</div><div class="chip-val">${w.abv}%</div></div>`:''}
       </div>
-      ${w.notes?`<div class="detail-section"><div class="section-label">📝 Note occasione</div><div class="detail-text">${w.notes}</div></div>`:''}
+      ${w.pairing?`<div class="detail-section"><div class="section-label">🍽 Abbinamenti</div><div class="detail-text">${w.pairing}</div></div>`:''}
+      ${w.notes?`<div class="detail-section"><div class="section-label">📝 Note</div><div class="detail-text">${w.notes}</div></div>`:''}
       <div class="btn-row">
         <button class="btn btn-danger" data-action="consumed-delete" data-id="${w.id}">Rimuovi</button>
-        <button class="btn btn-ghost" data-action="close">Chiudi</button>
+        <button class="btn btn-ghost" data-action="consumed-edit" data-id="${w.id}">Modifica</button>
+        <button class="btn btn-primary" data-action="close">Chiudi</button>
       </div>
     </div>
   </div>`;
+}
+
+// ─── EDIT CONSUMED (data non modificabile) ───────────────────
+function consumedEditSheet(c){
+  return `<div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header"><span class="sheet-title">Modifica scheda bevuto</span><button class="close-btn" data-action="close">✕</button></div>
+    <div class="sheet-body">
+      <div style="font-size:13px;color:var(--muted);margin-bottom:1rem">📅 Data consumo: <strong>${c.dateLabel||fmtDate(c.date)}</strong> (non modificabile)</div>
+      <div class="form-group"><label class="form-label">Nome vino *</label><input id="c-name" class="form-input" value="${(c.wineName||'').replace(/"/g,'&quot;')}"></div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Produttore</label><input id="c-producer" class="form-input" value="${(c.producer||'').replace(/"/g,'&quot;')}"></div>
+        <div class="form-group"><label class="form-label">Annata</label><input id="c-vintage" class="form-input" value="${c.vintage||''}" maxlength="4" inputmode="numeric"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Vitigni</label><input id="c-grapes" class="form-input" value="${(c.grapes||'').replace(/"/g,'&quot;')}"></div>
+        <div class="form-group"><label class="form-label">Gradazione (%)</label><input id="c-abv" class="form-input" type="number" step="0.1" min="0" max="25" value="${c.abv||''}" inputmode="decimal"></div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Tipologia</label>
+        <div class="type-pills" id="type-pills">
+          ${TYPES.map(t=>`<button class="type-pill${(c.type||'Rosso')===t?' sel':''}" data-type="${t}">${ICONS[t]} ${t}</button>`).join('')}
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Bottiglie bevute</label><input id="c-qty" class="form-input" type="number" min="1" value="${c.qty||1}" inputmode="numeric"></div>
+        <div class="form-group"><label class="form-label">Prezzo / bott. (€)</label><input id="c-price" class="form-input" type="number" step="0.01" min="0" value="${c.price||''}" inputmode="decimal"></div>
+      </div>
+      <div class="form-group"><label class="form-label">Valutazione personale</label>${starsWidget()}</div>
+      <div class="form-group"><label class="form-label">Abbinamenti cibo</label><input id="c-pairing" class="form-input" value="${(c.pairing||'').replace(/"/g,'&quot;')}"></div>
+      <div class="form-group"><label class="form-label">Note</label><textarea id="c-notes" class="form-textarea">${c.notes||''}</textarea></div>
+      <div class="btn-row"><button class="btn btn-ghost" data-action="close">Annulla</button><button class="btn btn-primary" data-action="consumed-save">Salva</button></div>
+    </div>
+  </div>`;
+}
+
+async function submitConsumedEdit(){
+  const id=editConsumedId; const old=consumed.find(x=>x.id===id); if(!old) return;
+  const name=document.getElementById('c-name').value.trim();
+  if(!name){ showToast('Inserisci il nome del vino'); return; }
+  const upd={
+    ...old,
+    wineName:name,
+    producer:document.getElementById('c-producer').value,
+    vintage:document.getElementById('c-vintage').value,
+    grapes:document.getElementById('c-grapes').value,
+    abv:document.getElementById('c-abv').value,
+    type:formData.type||old.type||'Rosso',
+    qty:+document.getElementById('c-qty').value||1,
+    price:document.getElementById('c-price').value,
+    rating:starRating,
+    pairing:document.getElementById('c-pairing').value,
+    notes:document.getElementById('c-notes').value,
+  };
+  delete upd.id;   // date e dateLabel restano quelli originali
+  closeOverlay(); editConsumedId=null;
+  try{ await fbSet('consumed/'+id,upd); showToast('Scheda aggiornata ✓'); }
+  catch(e){ showToast('Errore nel salvataggio'); }
 }
 
 // ─── MENU ────────────────────────────────────────────────────
